@@ -118,6 +118,13 @@ func convertHandler(js *jobStore, s *store, cfg *cstore.Config) http.HandlerFunc
 			dir := filepath.Dir(t.Path)
 			base := stripAudioExt(filepath.Base(t.Path))
 			dst := filepath.Join(dir, base+"."+target)
+			// 权限位：同格式重编码走 CreateTemp（恒 0600）→ rename，成品就是 0600；
+			// 跨格式由 ffmpeg 直接新建，受进程 umask 影响。统一在转换完成后按源文件重设。
+			var srcMode os.FileMode
+			var srcModeOK bool
+			if st, serr := os.Stat(t.Path); serr == nil {
+				srcMode, srcModeOK = st.Mode(), true
+			}
 			// 同格式重编码（dst == 源路径）时 ffmpeg 拒绝读写同一文件，
 			// 先转临时文件再原子替换。
 			tmp := dst
@@ -136,6 +143,11 @@ func convertHandler(js *jobStore, s *store, cfg *cstore.Config) http.HandlerFunc
 			if tmp != dst {
 				if err := os.Rename(tmp, dst); err != nil {
 					return scrapeResult{ID: t.ID, FileName: t.FileName, OK: false, Message: "替换文件失败: " + err.Error()}
+				}
+			}
+			if srcModeOK {
+				if err := os.Chmod(dst, srcMode.Perm()); err != nil {
+					return scrapeResult{ID: t.ID, FileName: t.FileName, OK: false, Message: "保持文件权限位失败: " + err.Error()}
 				}
 			}
 			// 重新登记：删除原文件则替换曲目，否则新增一首
